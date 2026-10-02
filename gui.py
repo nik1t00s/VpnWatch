@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import sys
+from desktop_theme import apply_theme
+import threading
 from datetime import datetime
 from pathlib import Path
 from typing import Optional
@@ -74,7 +76,7 @@ class Sparkline(QWidget):
     def paintEvent(self, event):  # noqa: N802
         painter = QPainter(self)
         painter.setRenderHint(QPainter.Antialiasing)
-        painter.fillRect(self.rect(), QColor("#1e1e1e"))
+        painter.fillRect(self.rect(), QColor("#182231"))
 
         if not self._samples:
             return
@@ -121,9 +123,11 @@ class MonitorWorker(QThread):
         super().__init__()
         self.state = state
         self._running = True
+        self._stop_event = threading.Event()
 
     def stop(self) -> None:
         self._running = False
+        self._stop_event.set()
 
     def run(self) -> None:
         while self._running:
@@ -133,14 +137,14 @@ class MonitorWorker(QThread):
                 self.status_changed.emit(event)
             if closed is not None:
                 self.outage_closed.emit(closed)
-            self.msleep(int(self.state.interval_sec * 1000))
+            self._stop_event.wait(self.state.interval_sec)
 
 
 class MainWindow(QMainWindow):
     def __init__(self):
         super().__init__()
         self.setWindowTitle("VpnWatch — монитор стабильности VPN")
-        self.resize(560, 620)
+        self.resize(680, 780)
 
         self.settings = QSettings(ORG_NAME, APP_NAME)
 
@@ -274,9 +278,17 @@ class MainWindow(QMainWindow):
         self.autostart_check.toggled.connect(self._on_autostart_toggled)
         adv_form.addRow(self.autostart_check)
 
-        adv_form.addRow(QLabel(f"Журнал обрывов: {LOG_PATH}"))
-        adv_form.addRow(QLabel(f"Журнал сбоев: {GLITCH_LOG_PATH}"))
+        for title, path in (("Журнал обрывов", LOG_PATH), ("Журнал сбоев", GLITCH_LOG_PATH)):
+            label = QLabel(f"{title}: {path}")
+            label.setWordWrap(True)
+            adv_form.addRow(label)
 
+        for index in range(adv_form.count()):
+            item = adv_form.itemAt(index)
+            widget = item.widget() if item else None
+            if widget is not None:
+                widget.setVisible(False)
+                adv_box.toggled.connect(widget.setVisible)
         layout.addWidget(adv_box)
 
         self.setCentralWidget(central)
@@ -462,15 +474,19 @@ class MainWindow(QMainWindow):
     def _quit(self) -> None:
         self._closing_to_tray = False
         self.worker.stop()
-        self.worker.wait(2000)
         self.tray.hide()
-        QApplication.quit()
+        self.hide()
+        if self.worker.isRunning():
+            self.worker.finished.connect(QApplication.instance().quit)
+        else:
+            QApplication.quit()
 
 
 def main() -> None:
     app = QApplication(sys.argv)
     app.setQuitOnLastWindowClosed(False)
     window = MainWindow()
+    apply_theme(window, 'VpnWatch', 'Спокойствие в сети. Стабильность и история подключения.', ())
     if not window.settings.value("start_minimized", False, type=bool):
         window.show()
     sys.exit(app.exec())

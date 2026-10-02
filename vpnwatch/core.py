@@ -76,6 +76,12 @@ class MonitorState:
     fail_ticks: int = 0
     glitches: list[datetime] = field(default_factory=list)  # короткие сбои, не дошедшие до "обрыва"
 
+    _first_failure: Optional[datetime] = None
+
+    def __post_init__(self) -> None:
+        if not self.targets or self.interval_sec <= 0 or self.timeout_sec <= 0 or self.fail_threshold < 1:
+            raise ValueError("Нужен хотя бы один сайт и положительные интервалы/порог.")
+
     def _next_target(self) -> str:
         t = self.targets[self._target_idx % len(self.targets)]
         self._target_idx += 1
@@ -103,11 +109,13 @@ class MonitorState:
         closed_outage: Optional[Outage] = None
 
         if latency is None:
+            if self.consecutive_fails == 0:
+                self._first_failure = datetime.now()
             self.fail_ticks += 1
             self.consecutive_fails += 1
             if not self.is_down and self.consecutive_fails >= self.fail_threshold:
                 self.is_down = True
-                self.outages.append(Outage(start=datetime.now()))
+                self.outages.append(Outage(start=self._first_failure or datetime.now()))
                 event = "down"
         else:
             if self.is_down:
@@ -123,6 +131,7 @@ class MonitorState:
                 self.glitches.append(datetime.now())
                 event = "glitch"
             self.consecutive_fails = 0
+            self._first_failure = None
 
         return latency, event, closed_outage
 

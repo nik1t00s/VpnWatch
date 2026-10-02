@@ -17,3 +17,8 @@ node_modules/
 *.sqlite*
 backups/
 
+# Generated caches
+*.pyc.*
+.pytest_cache/
+.ruff_cache/
+.DS_Store
