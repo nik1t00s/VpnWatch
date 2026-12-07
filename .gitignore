@@ -22,3 +22,10 @@ backups/
 .pytest_cache/
 .ruff_cache/
 .DS_Store
+
+.build-env/
+renderer/
+test-results/
+playwright-report/
+/VpnWatch.lnk
+*.spec

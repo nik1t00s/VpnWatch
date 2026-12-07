@@ -1,1 +1,2 @@
-pytest>=8,<10
+pytest==9.1.1
+cryptography==49.0.0

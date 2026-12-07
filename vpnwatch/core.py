@@ -1,7 +1,7 @@
 """Логика проверки связи: TLS-пробы до реальных сайтов, детектор обрывов, история.
 
-Работает в отдельном потоке (см. MonitorWorker в gui.py использует этот
-модуль). Каждая проба — это настоящее TLS-соединение (с корректным SNI) до
+Работает в отдельном процессе backend/worker.py; интерфейс React получает
+снимки состояния по ограниченному desktop API. Каждая проба — это настоящее TLS-соединение (с корректным SNI) до
 конкретного сайта на 443 порту, без загрузки контента: только DNS + TCP +
 TLS handshake. Это важно, а не просто "интернет жив ли вообще" — блокировки
 в РФ чаще всего режут по SNI конкретного домена (DPI), а не по IP, так что
@@ -11,6 +11,7 @@ TLS handshake. Это важно, а не просто "интернет жив 
 from __future__ import annotations
 
 import csv
+import math
 import socket
 import ssl
 import time
@@ -76,10 +77,14 @@ class MonitorState:
     fail_ticks: int = 0
     glitches: list[datetime] = field(default_factory=list)  # короткие сбои, не дошедшие до "обрыва"
 
+    archived_outages: int = 0
+    archived_glitches: int = 0
+    archived_downtime: float = 0
+    archived_longest: float = 0
     _first_failure: Optional[datetime] = None
 
     def __post_init__(self) -> None:
-        if not self.targets or self.interval_sec <= 0 or self.timeout_sec <= 0 or self.fail_threshold < 1:
+        if not self.targets or not math.isfinite(self.interval_sec) or not math.isfinite(self.timeout_sec) or self.interval_sec <= 0 or self.timeout_sec <= 0 or self.fail_threshold < 1:
             raise ValueError("Нужен хотя бы один сайт и положительные интервалы/порог.")
 
     def _next_target(self) -> str:
@@ -100,6 +105,11 @@ class MonitorState:
             host2 = self._next_target()
             latency = tls_probe(host2, self.timeout_sec)
 
+        event,closed_outage=self.record_probe(latency)
+        return latency,event,closed_outage
+
+    def record_probe(self,latency):
+        """Record a completed probe; desktop performs network I/O outside its lock."""
         self.total_ticks += 1
         self.samples.append(latency if latency is not None else -1.0)
         if len(self.samples) > 200:
@@ -133,7 +143,11 @@ class MonitorState:
             self.consecutive_fails = 0
             self._first_failure = None
 
-        return latency, event, closed_outage
+        while len(self.outages)>500:
+            archived=self.outages.pop(0);self.archived_outages+=1;self.archived_downtime+=archived.duration_sec;self.archived_longest=max(self.archived_longest,archived.duration_sec)
+        if len(self.glitches)>500:
+            self.archived_glitches+=len(self.glitches)-500;self.glitches=self.glitches[-500:]
+        return event, closed_outage
 
     def uptime_pct(self) -> float:
         if self.total_ticks == 0:
@@ -142,12 +156,12 @@ class MonitorState:
         return 100.0 * ok / self.total_ticks
 
     def total_downtime_sec(self) -> float:
-        return sum(o.duration_sec for o in self.outages)
+        return self.archived_downtime + sum(o.duration_sec for o in self.outages)
 
     def longest_outage_sec(self) -> float:
         if not self.outages:
-            return 0.0
-        return max(o.duration_sec for o in self.outages)
+            return self.archived_longest
+        return max(self.archived_longest, max(o.duration_sec for o in self.outages))
 
     def is_flapping(self) -> bool:
         """Сервер обрывался слишком часто за последнее время — стоит сменить."""

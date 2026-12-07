@@ -1,16 +1,15 @@
-"""VpnWatch — фоновый монитор стабильности VPN/прокси-соединения.
+"""Compatibility launcher for existing ScriptLauncher registrations."""
+from pathlib import Path
+import subprocess
 
-Запуск: python main.py (открывает GUI, сворачивается в трей).
-"""
-from __future__ import annotations
 
-import sys
+def main():
+    root = Path(__file__).resolve().parent
+    executable = root / 'dist' / 'win-unpacked' / 'VpnWatch.exe'
+    if not executable.is_file():
+        raise SystemExit('VpnWatch.exe не найден. Соберите приложение через npm run dist.')
+    subprocess.Popen([str(executable)], cwd=executable.parent)
 
-if hasattr(sys.stdout, "reconfigure"):
-    sys.stdout.reconfigure(encoding="utf-8")
-    sys.stderr.reconfigure(encoding="utf-8")
 
-from gui import main
-
-if __name__ == "__main__":
+if __name__ == '__main__':
     main()
